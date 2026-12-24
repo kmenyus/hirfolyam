@@ -106,7 +106,7 @@ function render(items){
     if(stamp(it.date))card.append(el("time",new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"long",timeStyle:"short"})));
     card.append(el("p",cut(it.sum)));
     if(/^https?:\/\//i.test(it.link)){
-      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.target="_blank";a.rel="noopener";card.append(a);
+      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.onclick=()=>save("pos",{y:$("feed").scrollTop});card.append(a);
     }
     const art=el("article");art.append(card);f.append(art);
   }
@@ -143,6 +143,7 @@ $("ok").onclick=()=>$("dlg").close();
 $("dlg").onclose=()=>{save("src",sources);refresh()};
 $("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
 render(load("items",[]));
+$("feed").scrollTop=load("pos",{y:0}).y;save("pos",{y:0});
 refresh();
 </script>
 </body>
