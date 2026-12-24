@@ -13,7 +13,11 @@
 html,body{height:100%;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif}
 body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 14px}
-header span{color:var(--mute);font-size:14px;flex:1}
+#st{color:var(--mute);font-size:13px;text-align:center;padding:0 14px}
+#rows button{display:block;width:100%;text-align:left;margin-top:8px;font-weight:400}
+#rows button.seen{background:#f3e9cf;border-color:#cdb877}
+#rows small{display:block;color:var(--mute)}
+@media(prefers-color-scheme:dark){#rows button.seen{background:#2e2815;border-color:#6b5c28}}
 button,.go{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:8px 12px;cursor:pointer}
 #feed{flex:1;min-height:0;overflow-y:auto;scroll-snap-type:y mandatory}
 article{height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:6px 12px 12px;max-width:640px;margin:auto}
@@ -36,8 +40,14 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
 </style>
 </head>
 <body>
-<header><button id="ref">Frissítés</button><span id="st" role="status"></span><button id="set">Források</button></header>
+<header><button id="ref">Frissítés</button><button id="tocb">Tartalom</button><button id="set">Források</button></header>
+<div id="st" role="status"></div>
 <main id="feed"></main>
+<dialog id="toc">
+  <h2>Tartalom</h2>
+  <div class="row"><button id="tocx">Bezárás</button></div>
+  <div id="rows"></div>
+</dialog>
 <dialog id="dlg">
   <h2>Források</h2>
   <div id="list"></div>
@@ -156,6 +166,21 @@ function drawList(){
     l.append(c,s.n);$("list").append(l);
   });
 }
+$("tocb").onclick=()=>{
+  const rows=$("rows");rows.textContent="";
+  for(const c of $("feed").querySelectorAll(".in")){
+    const read=c.classList.contains("seen"),b=el("button",c.querySelector("h2").textContent,read?"seen":"");
+    b.append(el("small",c.querySelector(".src").textContent+(read?" · olvasott":" · olvasatlan")));
+    b.onclick=()=>{
+      $("toc").close();
+      const t=[...$("feed").querySelectorAll(".in")].find(x=>x.dataset.k===c.dataset.k);
+      if(t)t.parentElement.scrollIntoView({block:"start"});
+    };
+    rows.append(b);
+  }
+  $("toc").showModal();
+};
+$("tocx").onclick=()=>$("toc").close();
 $("set").onclick=()=>{drawList();$("dlg").showModal()};
 $("add").onclick=()=>{
   const n=$("nn").value.trim(),u=$("nu").value.trim();
