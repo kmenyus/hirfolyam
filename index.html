@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hírfolyam">
+<title>Hírfolyam</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#586776;--line:#d5dde4;--acc:#0b6e69;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f171e;--card:#17222c;--ink:#e8eef3;--mute:#9aabb9;--line:#2b3b48;--acc:#5ccfc6;--on:#06201f}}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 14px}
+header span{color:var(--mute);font-size:14px;flex:1}
+button,.go{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:8px 12px;cursor:pointer}
+#feed{flex:1;min-height:0;overflow-y:auto;scroll-snap-type:y mandatory}
+article{height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:6px 12px 12px;max-width:640px;margin:auto}
+.in{height:100%;display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;overflow:hidden}
+.src{color:var(--acc);font-weight:700}
+h2{font:700 clamp(21px,6vw,30px)/1.22 Charter,Georgia,serif;overflow-wrap:anywhere}
+time{color:var(--mute);font-size:14px}
+p{flex:1;min-height:0;overflow:hidden;overflow-wrap:anywhere}
+.go{display:block;text-align:center;text-decoration:none;background:var(--acc);color:var(--on);border:0;padding:13px;flex:none}
+dialog{width:min(94vw,460px);max-height:85dvh;margin:auto;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:18px}
+dialog label{display:flex;gap:10px;align-items:center;padding:7px 0}
+dialog input[type=checkbox]{width:20px;height:20px}
+dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+</style>
+</head>
+<body>
+<header><button id="ref">Frissítés</button><span id="st" role="status"></span><button id="set">Források</button></header>
+<main id="feed"></main>
+<dialog id="dlg">
+  <h2>Források</h2>
+  <div id="list"></div>
+  <input id="nn" placeholder="Új forrás neve">
+  <input id="nu" type="url" placeholder="Az RSS-csatorna címe (https://…)">
+  <div class="row"><button id="add">Hozzáadás</button><button id="ok">Mentés és frissítés</button></div>
+</dialog>
+<script>
+// Forrásonként több lehetséges RSS-cím: az elsőt használja, amelyik működik.
+const DEF=[
+ ["Telex",["https://telex.hu/rss"]],
+ ["24.hu",["https://24.hu/feed/"]],
+ ["HVG",["https://hvg.hu/rss"]],
+ ["Index",["https://index.hu/24ora/rss/"]],
+ ["Portfolio",["https://www.portfolio.hu/rss/all.xml"]],
+ ["Bankmonitor",["https://bankmonitor.hu/feed/","https://bankmonitor.hu/rss"]],
+ ["Magyar Hang",["https://hang.hu/rss","https://hang.hu/feed"]],
+ ["Válasz Online",["https://www.valaszonline.hu/feed/","https://valaszonline.hu/feed/"]]
+].map(([n,u])=>({n,u,on:true}));
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let sources=load("src",DEF), run=0;
+const $=id=>document.getElementById(id);
+const el=(t,txt,c)=>{const e=document.createElement(t);if(txt)e.textContent=txt;if(c)e.className=c;return e};
+
+async function get(url){
+  const c=new AbortController(), t=setTimeout(()=>c.abort(),9000);
+  try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw 0;return await r.arrayBuffer()}
+  finally{clearTimeout(t)}
+}
+function decode(buf){
+  const head=new TextDecoder().decode(buf.slice(0,200));
+  const enc=(head.match(/encoding=["']([\w-]+)/i)||[])[1]||"utf-8";
+  return new TextDecoder(enc).decode(buf);
+}
+const plain=h=>(new DOMParser().parseFromString(h||"","text/html").body.textContent||"").replace(/\s+/g," ").trim();
+const cut=s=>s.length>450?s.slice(0,450).replace(/\s+\S*$/,"")+"…":s;
+
+function parseXml(text){
+  const d=new DOMParser().parseFromString(text.trim(),"text/xml");
+  return [...d.querySelectorAll("item, entry")].slice(0,12).map(i=>{
+    const v=(...n)=>{for(const x of n){const e=i.getElementsByTagName(x)[0];if(e&&e.textContent.trim())return e.textContent.trim()}return""};
+    const a=i.querySelector("link[href]");
+    return {title:plain(v("title")),link:a?a.getAttribute("href"):v("link"),
+      date:v("pubDate","published","updated","dc:date"),sum:plain(v("description","summary","content:encoded","content"))};
+  });
+}
+// Próbálkozás: közvetlenül, majd ingyenes közvetítőkön keresztül.
+async function fetchSource(s){
+  const ways=[u=>u,
+    u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
+    u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u)];
+  for(const way of ways) for(const u of s.u){
+    try{const items=parseXml(decode(await get(way(u))));if(items.length)return items}catch{}
+  }
+  for(const u of s.u){
+    try{
+      const j=JSON.parse(decode(await get("https://api.rss2json.com/v1/api.json?rss_url="+encodeURIComponent(u))));
+      if(j.items&&j.items.length)return j.items.map(i=>({title:plain(i.title),link:i.link,
+        date:i.pubDate?i.pubDate.replace(" ","T")+"Z":"",sum:plain(i.description)}));
+    }catch{}
+  }
+  throw 0;
+}
+const stamp=d=>Date.parse(d)||0;
+function render(items){
+  const f=$("feed");f.textContent="";
+  for(const it of [...items].sort((a,b)=>stamp(b.date)-stamp(a.date))){
+    const card=el("div","","in");
+    card.append(el("span",it.src,"src"),el("h2",it.title));
+    if(stamp(it.date))card.append(el("time",new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"long",timeStyle:"short"})));
+    card.append(el("p",cut(it.sum)));
+    if(/^https?:\/\//i.test(it.link)){
+      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.target="_blank";a.rel="noopener";card.append(a);
+    }
+    const art=el("article");art.append(card);f.append(art);
+  }
+}
+async function refresh(){
+  const me=++run, on=sources.filter(s=>s.on), all=[], bad=[];
+  let done=0;
+  $("st").textContent=on.length?"Betöltés…":"Válassz forrást";
+  if(!on.length)return render([]);
+  await Promise.all(on.map(async s=>{
+    try{(await fetchSource(s)).forEach(i=>all.push({...i,src:s.n}))}catch{bad.push(s.n)}
+    if(me!==run)return;
+    $("st").textContent=`Betöltés ${++done}/${on.length}`;
+    if(all.length&&$("feed").scrollTop<10)render(all);
+  }));
+  if(me!==run)return;
+  if(all.length){save("items",all);if($("feed").scrollTop<10)render(all)}
+  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):all.length+" hír";
+}
+function drawList(){
+  $("list").textContent="";
+  sources.forEach(s=>{
+    const l=el("label"),c=el("input");c.type="checkbox";c.checked=s.on;c.onchange=()=>s.on=c.checked;
+    l.append(c,s.n);$("list").append(l);
+  });
+}
+$("set").onclick=()=>{drawList();$("dlg").showModal()};
+$("add").onclick=()=>{
+  const n=$("nn").value.trim(),u=$("nu").value.trim();
+  if(!n||!/^https?:\/\//i.test(u))return;
+  sources.push({n,u:[u],on:true});$("nn").value=$("nu").value="";drawList();
+};
+$("ok").onclick=()=>$("dlg").close();
+$("dlg").onclose=()=>{save("src",sources);refresh()};
+$("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
+render(load("items",[]));
+refresh();
+</script>
+</body>
+</html>
