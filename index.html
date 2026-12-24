@@ -108,6 +108,9 @@ function mark(card){
 }
 // Látottnak számít, ami a képernyőn volt, majd továbblapoztál róla.
 let obs;
+// A rendezés a betöltéskori állapotot használja, hogy lapozás közben ne ugráljanak a hírek.
+let old=new Set(seen);
+const key=i=>i.link||i.title;
 function render(items){
   if(obs)obs.disconnect();
   obs=new IntersectionObserver(es=>es.forEach(e=>{
@@ -115,19 +118,20 @@ function render(items){
     if(e.intersectionRatio>=.6)c.dataset.v=1;else if(c.dataset.v)mark(c);
   }),{root:$("feed"),threshold:[0,.6]});
   const f=$("feed");f.textContent="";
-  for(const it of [...items].sort((a,b)=>stamp(b.date)-stamp(a.date))){
+  for(const it of [...items].sort((a,b)=>old.has(key(a))-old.has(key(b))||stamp(b.date)-stamp(a.date))){
     const card=el("div","","in");
-    card.dataset.k=it.link||it.title;if(seen.has(card.dataset.k))card.classList.add("seen");
+    card.dataset.k=key(it);if(seen.has(card.dataset.k))card.classList.add("seen");
     card.append(el("span",it.src,"src"),el("h2",it.title));
     if(stamp(it.date))card.append(el("time",new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"long",timeStyle:"short"})));
     card.append(el("p",cut(it.sum)));
     if(/^https?:\/\//i.test(it.link)){
-      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.onclick=()=>{mark(card);save("pos",{y:$("feed").scrollTop})};card.append(a);
+      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.onclick=()=>mark(card);card.append(a);
     }
     const art=el("article");art.append(card);f.append(art);obs.observe(card);
   }
 }
 async function refresh(){
+  old=new Set(seen);
   const me=++run, on=sources.filter(s=>s.on), all=[], bad=[];
   let done=0;
   $("st").textContent=on.length?"Betöltés…":"Válassz forrást";
@@ -140,7 +144,7 @@ async function refresh(){
   }));
   if(me!==run)return;
   if(all.length){save("items",all);if($("feed").scrollTop<10)render(all)}
-  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):all.length+" hír";
+  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):all.filter(i=>!seen.has(key(i))).length+" olvasatlan";
 }
 function drawList(){
   $("list").textContent="";
@@ -158,8 +162,8 @@ $("add").onclick=()=>{
 $("ok").onclick=()=>$("dlg").close();
 $("dlg").onclose=()=>{save("src",sources);refresh()};
 $("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
+history.scrollRestoration="manual";
 render(load("items",[]));
-$("feed").scrollTop=load("pos",{y:0}).y;save("pos",{y:0});
 refresh();
 </script>
 </body>
