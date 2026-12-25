@@ -65,11 +65,20 @@ const DEF=[
  ["Portfolio",["https://www.portfolio.hu/rss/all.xml"]],
  ["Bankmonitor",["https://bankmonitor.hu/feed/","https://bankmonitor.hu/rss"]],
  ["Magyar Hang",["https://hang.hu/rss","https://hang.hu/feed"]],
- ["Válasz Online",["https://www.valaszonline.hu/feed/","https://valaszonline.hu/feed/"]]
+ ["Válasz Online",["https://www.valaszonline.hu/feed/","https://valaszonline.hu/feed/"]],
+ ["HWSW",["https://www.hwsw.hu/xml/latest_news_rss.xml","https://www.hwsw.hu/rss"]],
+ ["Prohardver",["https://prohardver.hu/hirfolyam/anyagok/rss.xml"]],
+ ["PC Guru",["https://www.pcguru.hu/feed","https://home.pcguru.hu/feed/"]],
+ ["GameStar",["https://www.gamestar.hu/site/rss/rss.xml","https://www.gamestar.hu/feed/"]],
+ ["Totalcar",["https://totalcar.hu/rss","https://totalcar.hu/24ora/rss/"]],
+ ["Vezess",["https://www.vezess.hu/feed/"]],
+ ["Onroad",["https://onroad.hu/feed/","https://onroad.hu/rss"]]
 ].map(([n,u])=>({n,u,on:true}));
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let sources=load("src",DEF), run=0;
+// A korábban mentett listába is kerüljenek be az újonnan hozzáadott források.
+for(const d of DEF) if(!sources.some(s=>s.n===d.n)) sources.push(d);
 const $=id=>document.getElementById(id);
 const el=(t,txt,c)=>{const e=document.createElement(t);if(txt)e.textContent=txt;if(c)e.className=c;return e};
 
