@@ -37,12 +37,22 @@ dialog label{display:flex;gap:10px;align-items:center;padding:7px 0}
 dialog input[type=checkbox]{width:20px;height:20px}
 dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.acts{display:flex;gap:8px;flex:none}
+.acts>*{flex:1;text-align:center;padding:13px 6px}
+.acts a{text-decoration:none}
+#rd{width:100%;max-width:640px;height:100dvh;max-height:100dvh;border:0;border-radius:0;padding:0 18px 40px}
+#rdbar{position:sticky;top:0;background:var(--card);padding:calc(10px + env(safe-area-inset-top)) 0 10px;display:flex;justify-content:space-between;align-items:center}
+#rdbody p,#rdbody h3{margin-top:14px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <header><button id="ref">Frissítés</button><button id="tocb">Tartalom</button><button id="set">Források</button></header>
 <div id="st" role="status"></div>
 <main id="feed"></main>
+<dialog id="rd">
+  <div id="rdbar"><button id="rdx">← Vissza</button><a id="rdo">Eredeti oldal</a></div>
+  <div id="rdbody"></div>
+</dialog>
 <dialog id="toc">
   <h2>Tartalom</h2>
   <div class="row"><button id="tocx">Bezárás</button></div>
@@ -55,6 +65,7 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
   <input id="nu" type="url" placeholder="Az RSS-csatorna címe (https://…)">
   <div class="row"><button id="add">Hozzáadás</button><button id="ok">Mentés és frissítés</button></div>
 </dialog>
+<script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
 <script>
 // Forrásonként több lehetséges RSS-cím: az elsőt használja, amelyik működik.
 const DEF=[
@@ -88,8 +99,8 @@ async function get(url){
   finally{clearTimeout(t)}
 }
 function decode(buf){
-  const head=new TextDecoder().decode(buf.slice(0,200));
-  const enc=(head.match(/encoding=["']([\w-]+)/i)||[])[1]||"utf-8";
+  const head=new TextDecoder().decode(buf.slice(0,3000));
+  const enc=(head.match(/(?:encoding=|charset=)["']?([\w-]+)/i)||[])[1]||"utf-8";
   return new TextDecoder(enc).decode(buf);
 }
 const plain=h=>(new DOMParser().parseFromString(h||"","text/html").body.textContent||"").replace(/\s+/g," ").trim();
@@ -147,7 +158,9 @@ function render(items){
     if(stamp(it.date))tx.append(el("time",new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"long",timeStyle:"short"})));
     tx.append(el("p",cut(it.sum)));
     if(/^https?:\/\//i.test(it.link)){
-      const a=el("a","Eredeti cikk megnyitása","go");a.href=it.link;a.onclick=()=>mark(card);card.append(a);
+      const acts=el("div","","acts"),r=el("button","Olvasó mód","go"),a=el("a","Eredeti oldal","go");
+      r.onclick=()=>{mark(card);read(it)};a.href=it.link;a.onclick=()=>mark(card);
+      acts.append(r,a);card.append(acts);
     }
     const art=el("article");art.append(card);f.append(art);obs.observe(card);
   }
@@ -168,6 +181,30 @@ async function refresh(){
   if(all.length){save("items",all);if($("feed").scrollTop<10)render(all)}
   $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):all.filter(i=>!seen.has(key(i))).length+" olvasatlan";
 }
+let reading=0;
+async function read(it){
+  const me=++reading,box=$("rdbody");
+  box.textContent="";box.append(el("h2",it.title));
+  const info=el("p","Betöltés…");box.append(info);
+  $("rdo").href=it.link;$("rd").showModal();$("rd").scrollTop=0;
+  const u=encodeURIComponent(it.link);
+  for(const url of [it.link,"https://api.allorigins.win/raw?url="+u,"https://api.codetabs.com/v1/proxy?quest="+u]){
+    try{
+      const doc=new DOMParser().parseFromString(decode(await get(url)),"text/html");
+      const art=new Readability(doc).parse();
+      // Csak a szöveget vesszük át, így reklám és idegen kód nem kerül az oldalra.
+      const body=new DOMParser().parseFromString(art.content,"text/html").body;
+      const parts=[...body.querySelectorAll("p,h2,h3,h4,li")]
+        .filter(e=>!e.querySelector("p,li"))
+        .map(e=>[e.tagName[0]==="H"?"h3":"p",e.textContent.trim()]).filter(x=>x[1]);
+      if(parts.reduce((n,x)=>n+x[1].length,0)<300)continue;
+      if(me!==reading)return;
+      info.remove();parts.forEach(([t,x])=>box.append(el(t,x)));return;
+    }catch{}
+  }
+  if(me===reading)info.textContent="Ezt a cikket nem sikerült olvasó módban betölteni. Nyisd meg az eredeti oldalt.";
+}
+$("rdx").onclick=()=>$("rd").close();
 function drawList(){
   $("list").textContent="";
   sources.forEach(s=>{
