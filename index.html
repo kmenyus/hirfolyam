@@ -44,11 +44,15 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
 #rd{width:100%;max-width:640px;height:100dvh;max-height:100dvh;border:0;border-radius:0;padding:0 18px 40px}
 #rdbar{position:sticky;top:0;background:var(--card);padding:calc(10px + env(safe-area-inset-top)) 0 10px;display:flex;justify-content:space-between;align-items:center}
 #rdbody p,#rdbody h3{margin-top:14px;overflow-wrap:anywhere}
+.bar{height:6px;flex:none;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 14px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.bar[hidden]{display:none}
 </style>
 </head>
 <body>
 <header><button id="ref">Frissítés</button><button id="hist">Korábbiak</button><button id="set" aria-label="Beállítások">⚙️</button></header>
 <div id="st" role="status"></div>
+<div class="bar" id="load" hidden><i></i></div>
 <main id="feed"></main>
 <dialog id="rd">
   <div id="rdbar"><button id="rdx">← Vissza</button><a id="rdo">Eredeti oldal</a></div>
@@ -138,9 +142,15 @@ async function fetchSource(s){
 }
 const stamp=d=>Date.parse(d)||0;
 const seen=new Set(load("seen",[]));
+let loading=false,failed=[];
+function count(){
+  if(loading)return;
+  const n=new Set(feedItems(pool).map(key).filter(k=>!seen.has(k))).size;
+  $("st").textContent=n+" olvasatlan"+(failed.length?" · Nem elérhető: "+failed.join(", "):"");
+}
 function mark(card){
   const k=card.dataset.k;card.classList.add("seen");
-  if(!seen.has(k)){seen.add(k);save("seen",[...seen].slice(-2000))}
+  if(!seen.has(k)){seen.add(k);save("seen",[...seen].slice(-2000));count()}
 }
 // Látottnak számít, ami a képernyőn volt, majd továbblapoztál róla.
 let obs;
@@ -175,56 +185,65 @@ function render(items){
 }
 async function refresh(){
   old=new Set(seen);
-  const me=++run, on=sources.filter(s=>s.on), all=[], bad=[];
+  const me=++run, on=sources.filter(s=>s.on), all=[], bad=[], bar=$("load"), fill=bar.firstChild;
   let done=0;
-  $("st").textContent=on.length?"Betöltés…":"Válassz forrást";
-  if(!on.length)return render([]);
+  loading=on.length>0;bar.hidden=!loading;fill.style.width="3%";
+  if(!on.length){failed=[];render([]);$("st").textContent="Válassz forrást";return}
+  $("st").textContent="Betöltés…";
   await Promise.all(on.map(async s=>{
     try{(await fetchSource(s)).forEach(i=>all.push({...i,src:s.n}))}catch{bad.push(s.n)}
     if(me!==run)return;
     $("st").textContent=`Betöltés ${++done}/${on.length}`;
+    fill.style.width=done/on.length*100+"%";
     if(all.length&&$("feed").scrollTop<10)render(all);
   }));
   if(me!==run)return;
-  if(all.length){save("items",all);if($("feed").scrollTop<10)render(all)}
-  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):feedItems(all).filter(i=>!seen.has(key(i))).length+" olvasatlan";
+  loading=false;bar.hidden=true;failed=bad;
+  if(all.length){save("items",all);pool=all;if($("feed").scrollTop<10)render(all)}
+  count();
 }
 let reading=0;
+async function article(url){
+  const doc=new DOMParser().parseFromString(decode(await get(url)),"text/html");
+  // Csak a szöveget vesszük át, így reklám és idegen kód nem kerül az oldalra.
+  const body=new DOMParser().parseFromString(new Readability(doc).parse().content,"text/html").body;
+  const parts=[...body.querySelectorAll("p,h2,h3,h4,li")].filter(e=>!e.querySelector("p,li"))
+    .map(e=>[e.tagName[0]==="H"?"h3":"p",e.textContent.trim()]).filter(x=>x[1]);
+  if(parts.reduce((n,x)=>n+x[1].length,0)<300)throw 0;
+  return parts;
+}
 async function read(it){
   const me=++reading,box=$("rdbody");
-  box.textContent="";box.append(el("h2",it.title));
-  const info=el("p","Betöltés…");box.append(info);
+  box.textContent="";
+  const info=el("p","Betöltés…"),bar=el("div","","bar"),fill=el("i");
+  bar.append(fill);box.append(el("h2",it.title),info,bar);
   $("rdo").href=it.link;$("rd").showModal();$("rd").scrollTop=0;
+  fill.animate([{width:"100%"},{width:"0%"}],{duration:5000,fill:"forwards"});
   const u=encodeURIComponent(it.link);
-  for(const url of [it.link,"https://api.allorigins.win/raw?url="+u,"https://api.codetabs.com/v1/proxy?quest="+u]){
-    try{
-      const doc=new DOMParser().parseFromString(decode(await get(url)),"text/html");
-      const art=new Readability(doc).parse();
-      // Csak a szöveget vesszük át, így reklám és idegen kód nem kerül az oldalra.
-      const body=new DOMParser().parseFromString(art.content,"text/html").body;
-      const parts=[...body.querySelectorAll("p,h2,h3,h4,li")]
-        .filter(e=>!e.querySelector("p,li"))
-        .map(e=>[e.tagName[0]==="H"?"h3":"p",e.textContent.trim()]).filter(x=>x[1]);
-      if(parts.reduce((n,x)=>n+x[1].length,0)<300)continue;
-      if(me!==reading)return;
-      info.remove();parts.forEach(([t,x])=>box.append(el(t,x)));return;
-    }catch{}
-  }
-  if(me===reading&&$("rd").open&&/^https?:/i.test(it.link)){$("rd").close();location.assign(it.link)}
+  let timer;
+  try{
+    const parts=await Promise.race([
+      Promise.any([it.link,"https://api.allorigins.win/raw?url="+u,"https://api.codetabs.com/v1/proxy?quest="+u].map(article)),
+      new Promise((_,no)=>timer=setTimeout(no,5000))]);
+    if(me!==reading||!$("rd").open)return;
+    info.remove();bar.remove();parts.forEach(([t,x])=>box.append(el(t,x)));
+  }catch{
+    if(me===reading&&$("rd").open&&/^https?:/i.test(it.link)){$("rd").close();location.assign(it.link)}
+  }finally{clearTimeout(timer)}
 }
-$("rdx").onclick=()=>$("rd").close();
-// Legfeljebb 10 cikk marad a jelenlegi fölött, a többi a Korábbiak közé kerül.
+$("rdx").onclick=()=>{reading++;$("rd").close()};
+// Legfeljebb 3 cikk marad a jelenlegi fölött, a többi a Korábbiak közé kerül.
 let timer;
 $("feed").addEventListener("scroll",()=>{
   clearTimeout(timer);
   timer=setTimeout(()=>{
-    const f=$("feed"),h=f.clientHeight,extra=Math.round(f.scrollTop/h)-10;
+    const f=$("feed"),h=f.clientHeight,extra=Math.round(f.scrollTop/h)-3;
     if(extra<=0)return;
     for(const art of [...f.children].slice(0,extra)){
       const c=art.firstChild;mark(c);obs.unobserve(c);arch.push(c.item);art.remove();
     }
     arch=arch.filter(fresh);save("arch",arch);
-    f.scrollTop=10*h;
+    f.scrollTop=3*h;
   },150);
 });
 $("hist").onclick=()=>{
@@ -252,8 +271,7 @@ $("dark").onchange=()=>{
   document.documentElement.dataset.theme=v;
 };
 sys.addEventListener("change",theme);
-function redraw(){old=new Set(seen);save("seen",[...seen].slice(-2000));$("feed").scrollTop=0;render(pool);
-  $("st").textContent=feedItems(pool).filter(i=>!seen.has(key(i))).length+" olvasatlan"}
+function redraw(){old=new Set(seen);save("seen",[...seen].slice(-2000));$("feed").scrollTop=0;render(pool);count()}
 $("allr").onclick=()=>{[...pool,...arch].forEach(i=>seen.add(key(i)));redraw()};
 $("alln").onclick=()=>{seen.clear();arch=[];save("arch",arch);redraw()};
 let before;
@@ -268,7 +286,7 @@ $("set").onclick=()=>{
 $("ok").onclick=()=>$("dlg").close();
 $("dlg").onclose=()=>{if(JSON.stringify(sources)!==before){save("src",sources);$("feed").scrollTop=0;refresh()}};
 $("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
-$("ver").textContent="2026.12.26. 11:13";
+$("ver").textContent="2026.12.26. 11:24";
 theme();
 history.scrollRestoration="manual";
 render(load("items",[]));
