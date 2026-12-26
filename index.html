@@ -63,12 +63,18 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
   <div class="row"><button id="tocx">Bezárás</button></div>
   <div id="rows"></div>
 </dialog>
+<dialog id="srcdlg">
+  <div class="row"><button class="sx">Bezárás</button></div>
+  <h2>Források</h2>
+  <div id="list"></div>
+  <div class="row"><button class="sx">Bezárás</button></div>
+</dialog>
 <dialog id="dlg">
   <h2>Beállítások</h2>
   <label><input type="checkbox" id="dark">Éjszakai mód</label>
   <div class="row"><button id="allr">Minden cikk olvasott</button><button id="alln">Minden cikk új</button></div>
   <h3>Források</h3>
-  <div id="list"></div>
+  <div class="row"><button id="tosrc">Források listája</button></div>
   <h3>Verzió</h3>
   <p>Az applikáció legutóbbi verziója: <span id="ver"></span></p>
   <div class="row"><button id="ok">Kész</button></div>
@@ -76,28 +82,45 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
 <script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
 <script>
 // Forrásonként több lehetséges RSS-cím: az elsőt használja, amelyik működik.
-const DEF=[
- ["Telex",["https://telex.hu/rss"]],
- ["24.hu",["https://24.hu/feed/"]],
- ["HVG",["https://hvg.hu/rss"]],
- ["Index",["https://index.hu/24ora/rss/"]],
- ["Portfolio",["https://www.portfolio.hu/rss/all.xml"]],
- ["Bankmonitor",["https://bankmonitor.hu/feed/","https://bankmonitor.hu/rss"]],
- ["Magyar Hang",["https://hang.hu/rss","https://hang.hu/feed"]],
- ["Válasz Online",["https://www.valaszonline.hu/feed/","https://valaszonline.hu/feed/"]],
- ["HWSW",["https://www.hwsw.hu/xml/latest_news_rss.xml","https://www.hwsw.hu/rss"]],
- ["Prohardver",["https://prohardver.hu/hirfolyam/anyagok/rss.xml"]],
- ["PC Guru",["https://www.pcguru.hu/feed","https://home.pcguru.hu/feed/"]],
- ["GameStar",["https://www.gamestar.hu/site/rss/rss.xml","https://www.gamestar.hu/feed/"]],
- ["Totalcar",["https://totalcar.hu/rss","https://totalcar.hu/24ora/rss/"]],
- ["Vezess",["https://www.vezess.hu/feed/"]],
- ["Onroad",["https://onroad.hu/feed/","https://onroad.hu/rss"]]
-].map(([n,u])=>({n,u,on:true}));
+// név | domain | feltételezett RSS-útvonal
+const DEF=`Telex|telex.hu|/rss
+24.hu|24.hu|/feed/
+HVG|hvg.hu|/rss
+Index|index.hu|/24ora/rss/
+Infostart|infostart.hu|/24ora/rss/
+444.hu|444.hu|/feed
+Magyar Hang|hang.hu|/rss
+Válasz Online|www.valaszonline.hu|/feed/
+Átlátszó|atlatszo.hu|/feed/
+Origo|www.origo.hu|/contentpartner/rss/hircentrum/origo.xml
+Portfolio|www.portfolio.hu|/rss/all.xml
+Pénzcentrum|www.penzcentrum.hu|/rss/all.xml
+G7|g7.hu|/feed/
+Forbes Magyarország|forbes.hu|/feed/
+Economx|www.economx.hu|/feed/
+Mfor|mfor.hu|/rss
+Prohardver|prohardver.hu|/hirfolyam/anyagok/rss.xml
+HWSW|www.hwsw.hu|/xml/latest_news_rss.xml
+HUP|hup.hu|/node/feed
+Qubit|qubit.hu|/feed
+Rakéta|raketa.hu|/feed/
+Mobilarena|mobilarena.hu|/hirfolyam/anyagok/rss.xml
+Gamepod|gamepod.hu|/hirfolyam/anyagok/rss.xml
+Totalcar|totalcar.hu|/24ora/rss/
+Vezess|www.vezess.hu|/feed/
+Player|player.hu|/feed/
+Dívány|divany.hu|/24ora/rss/
+Nosalty|www.nosalty.hu|/feed
+NKI riasztások|nki.gov.hu|/feed/
+HungaroMet|www.met.hu|/rss
+Vadhajtások|vadhajtasok.hu|/feed`.split("\n").map(l=>{const [n,d,path]=l.split("|"),h="https://"+d;
+  return {n,home:h,u:[...new Set([h+path,h+"/rss",h+"/feed"])],on:true}});
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let sources=load("src",DEF), run=0;
-// A korábban mentett listába is kerüljenek be az újonnan hozzáadott források.
-for(const d of DEF) if(!sources.some(s=>s.n===d.n)) sources.push(d);
+// A mentett listából csak a ki-be kapcsolás számít.
+const saved=load("src",[]);
+let sources=DEF.map(d=>({...d,on:saved.find(x=>x.n===d.n)?.on??true})), run=0;
+const names=new Set(DEF.map(d=>d.n));
 const $=id=>document.getElementById(id);
 const el=(t,txt,c)=>{const e=document.createElement(t);if(txt)e.textContent=txt;if(c)e.className=c;return e};
 
@@ -124,6 +147,15 @@ function parseXml(text){
   });
 }
 // Próbálkozás: közvetlenül, majd ingyenes közvetítőkön keresztül.
+async function discover(s){
+  for(const url of [s.home,"https://api.allorigins.win/raw?url="+encodeURIComponent(s.home)]){
+    try{
+      const doc=new DOMParser().parseFromString(decode(await get(url)),"text/html");
+      const href=doc.querySelector('link[type="application/rss+xml"],link[type="application/atom+xml"]').getAttribute("href");
+      return new URL(href,s.home).href;
+    }catch{}
+  }
+}
 async function fetchSource(s){
   const ways=[u=>u,
     u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
@@ -138,6 +170,7 @@ async function fetchSource(s){
         date:i.pubDate?i.pubDate.replace(" ","T")+"Z":"",sum:plain(i.description)}));
     }catch{}
   }
+  if(!s.found){const f=await discover(s);if(f)return fetchSource({...s,u:[f],found:true})}
   throw 0;
 }
 const stamp=d=>Date.parse(d)||0;
@@ -159,7 +192,7 @@ let old=new Set(seen);
 const key=i=>i.link||i.title;
 let arch=load("arch",[]), pool=[];
 const fresh=i=>!stamp(i.date)||Date.now()-stamp(i.date)<=5*864e5;
-const feedItems=l=>{const a=new Set(arch.map(key));return l.filter(i=>fresh(i)&&!a.has(key(i)))};
+const feedItems=l=>{const a=new Set(arch.map(key));return l.filter(i=>names.has(i.src)&&fresh(i)&&!a.has(key(i)))};
 function render(items){
   pool=items;
   if(obs)obs.disconnect();
@@ -190,13 +223,15 @@ async function refresh(){
   loading=on.length>0;bar.hidden=!loading;fill.style.width="3%";
   if(!on.length){failed=[];render([]);$("st").textContent="Válassz forrást";return}
   $("st").textContent="Betöltés…";
-  await Promise.all(on.map(async s=>{
+  const queue=[...on];
+  const work=async s=>{
     try{(await fetchSource(s)).forEach(i=>all.push({...i,src:s.n}))}catch{bad.push(s.n)}
     if(me!==run)return;
     $("st").textContent=`Betöltés ${++done}/${on.length}`;
     fill.style.width=done/on.length*100+"%";
     if(all.length&&$("feed").scrollTop<10)render(all);
-  }));
+  };
+  await Promise.all([...Array(6)].map(async()=>{while(queue.length&&me===run)await work(queue.shift())}));
   if(me!==run)return;
   loading=false;bar.hidden=true;failed=bad;
   if(all.length){save("items",all);pool=all;if($("feed").scrollTop<10)render(all)}
@@ -275,18 +310,20 @@ function redraw(){old=new Set(seen);save("seen",[...seen].slice(-2000));$("feed"
 $("allr").onclick=()=>{[...pool,...arch].forEach(i=>seen.add(key(i)));redraw()};
 $("alln").onclick=()=>{seen.clear();arch=[];save("arch",arch);redraw()};
 let before;
-$("set").onclick=()=>{
+$("set").onclick=()=>$("dlg").showModal();
+$("ok").onclick=()=>$("dlg").close();
+$("tosrc").onclick=()=>{
   before=JSON.stringify(sources);$("list").textContent="";
   sources.forEach(s=>{
     const l=el("label"),c=el("input");c.type="checkbox";c.checked=s.on;c.onchange=()=>s.on=c.checked;
     l.append(c,s.n);$("list").append(l);
   });
-  $("dlg").showModal();
+  $("dlg").close();$("srcdlg").showModal();$("srcdlg").scrollTop=0;
 };
-$("ok").onclick=()=>$("dlg").close();
-$("dlg").onclose=()=>{if(JSON.stringify(sources)!==before){save("src",sources);$("feed").scrollTop=0;refresh()}};
+document.querySelectorAll(".sx").forEach(b=>b.onclick=()=>$("srcdlg").close());
+$("srcdlg").onclose=()=>{if(JSON.stringify(sources)!==before){save("src",sources);$("feed").scrollTop=0;refresh()}};
 $("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
-$("ver").textContent="2026.12.26. 11:24";
+$("ver").textContent="2026.12.26. 13:28";
 theme();
 history.scrollRestoration="manual";
 render(load("items",[]));
