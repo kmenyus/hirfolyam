@@ -8,7 +8,7 @@
 <title>Hírfolyam</title>
 <style>
 :root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#586776;--line:#d5dde4;--acc:#0b6e69;--on:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#0f171e;--card:#17222c;--ink:#e8eef3;--mute:#9aabb9;--line:#2b3b48;--acc:#5ccfc6;--on:#06201f}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f171e;--card:#17222c;--ink:#e8eef3;--mute:#9aabb9;--line:#2b3b48;--acc:#5ccfc6;--on:#06201f}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif}
 body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
@@ -17,14 +17,15 @@ header{display:flex;justify-content:space-between;align-items:center;gap:8px;pad
 #rows button{display:block;width:100%;text-align:left;margin-top:8px;font-weight:400}
 #rows button.seen{background:#f3e9cf;border-color:#cdb877}
 #rows small{display:block;color:var(--mute)}
-@media(prefers-color-scheme:dark){#rows button.seen{background:#2e2815;border-color:#6b5c28}}
+:root[data-theme=dark] #rows button.seen{background:#2e2815;border-color:#6b5c28}
+dialog h3{margin-top:16px}
 button,.go{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:8px 12px;cursor:pointer}
 #feed{flex:1;min-height:0;overflow-y:auto;scroll-snap-type:y mandatory}
 article{height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:6px 12px 12px;max-width:640px;margin:auto}
 .in{height:100%;display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;overflow:hidden}
 .in.seen{background:#f3e9cf;border-color:#cdb877}
 .seen .src::after{content:" · már láttad";font-weight:400}
-@media(prefers-color-scheme:dark){.in.seen{background:#2e2815;border-color:#6b5c28}}
+:root[data-theme=dark] .in.seen{background:#2e2815;border-color:#6b5c28}
 .src{color:var(--acc);font-weight:700}
 h2{font:700 clamp(21px,6vw,30px)/1.22 Charter,Georgia,serif;overflow-wrap:anywhere}
 time{color:var(--mute);font-size:14px}
@@ -46,7 +47,7 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
 </style>
 </head>
 <body>
-<header><button id="ref">Frissítés</button><button id="tocb">Tartalom</button><button id="set">Források</button></header>
+<header><button id="ref">Frissítés</button><button id="hist">Korábbiak</button><button id="set" aria-label="Beállítások">⚙️</button></header>
 <div id="st" role="status"></div>
 <main id="feed"></main>
 <dialog id="rd">
@@ -54,16 +55,19 @@ dialog input:not([type=checkbox]){width:100%;font:inherit;padding:9px;margin-top
   <div id="rdbody"></div>
 </dialog>
 <dialog id="toc">
-  <h2>Tartalom</h2>
+  <h2>Korábbiak</h2>
   <div class="row"><button id="tocx">Bezárás</button></div>
   <div id="rows"></div>
 </dialog>
 <dialog id="dlg">
-  <h2>Források</h2>
+  <h2>Beállítások</h2>
+  <label><input type="checkbox" id="dark">Éjszakai mód</label>
+  <div class="row"><button id="allr">Minden cikk olvasott</button><button id="alln">Minden cikk új</button></div>
+  <h3>Források</h3>
   <div id="list"></div>
-  <input id="nn" placeholder="Új forrás neve">
-  <input id="nu" type="url" placeholder="Az RSS-csatorna címe (https://…)">
-  <div class="row"><button id="add">Hozzáadás</button><button id="ok">Mentés és frissítés</button></div>
+  <h3>Verzió</h3>
+  <p>Az applikáció legutóbbi verziója: <span id="ver"></span></p>
+  <div class="row"><button id="ok">Kész</button></div>
 </dialog>
 <script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
 <script>
@@ -143,16 +147,20 @@ let obs;
 // A rendezés a betöltéskori állapotot használja, hogy lapozás közben ne ugráljanak a hírek.
 let old=new Set(seen);
 const key=i=>i.link||i.title;
+let arch=load("arch",[]), pool=[];
+const fresh=i=>!stamp(i.date)||Date.now()-stamp(i.date)<=5*864e5;
+const feedItems=l=>{const a=new Set(arch.map(key));return l.filter(i=>fresh(i)&&!a.has(key(i)))};
 function render(items){
+  pool=items;
   if(obs)obs.disconnect();
   obs=new IntersectionObserver(es=>es.forEach(e=>{
     const c=e.target;
     if(e.intersectionRatio>=.6)c.dataset.v=1;else if(c.dataset.v)mark(c);
   }),{root:$("feed"),threshold:[0,.6]});
   const f=$("feed");f.textContent="";
-  for(const it of [...items].sort((a,b)=>old.has(key(a))-old.has(key(b))||stamp(b.date)-stamp(a.date))){
+  for(const it of feedItems(items).sort((a,b)=>old.has(key(a))-old.has(key(b))||stamp(b.date)-stamp(a.date))){
     const card=el("div","","in");
-    card.dataset.k=key(it);if(seen.has(card.dataset.k))card.classList.add("seen");
+    card.dataset.k=key(it);card.item=it;if(seen.has(card.dataset.k))card.classList.add("seen");
     const tx=el("div","","tx");card.append(tx);
     tx.append(el("span",it.src,"src"),el("h2",it.title));
     if(stamp(it.date))tx.append(el("time",new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"long",timeStyle:"short"})));
@@ -179,7 +187,7 @@ async function refresh(){
   }));
   if(me!==run)return;
   if(all.length){save("items",all);if($("feed").scrollTop<10)render(all)}
-  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):all.filter(i=>!seen.has(key(i))).length+" olvasatlan";
+  $("st").textContent=bad.length?"Nem elérhető: "+bad.join(", "):feedItems(all).filter(i=>!seen.has(key(i))).length+" olvasatlan";
 }
 let reading=0;
 async function read(it){
@@ -202,40 +210,66 @@ async function read(it){
       info.remove();parts.forEach(([t,x])=>box.append(el(t,x)));return;
     }catch{}
   }
-  if(me===reading)info.textContent="Ezt a cikket nem sikerült olvasó módban betölteni. Nyisd meg az eredeti oldalt.";
+  if(me===reading&&$("rd").open&&/^https?:/i.test(it.link)){$("rd").close();location.assign(it.link)}
 }
 $("rdx").onclick=()=>$("rd").close();
-function drawList(){
-  $("list").textContent="";
-  sources.forEach(s=>{
-    const l=el("label"),c=el("input");c.type="checkbox";c.checked=s.on;c.onchange=()=>s.on=c.checked;
-    l.append(c,s.n);$("list").append(l);
-  });
-}
-$("tocb").onclick=()=>{
+// Legfeljebb 10 cikk marad a jelenlegi fölött, a többi a Korábbiak közé kerül.
+let timer;
+$("feed").addEventListener("scroll",()=>{
+  clearTimeout(timer);
+  timer=setTimeout(()=>{
+    const f=$("feed"),h=f.clientHeight,extra=Math.round(f.scrollTop/h)-10;
+    if(extra<=0)return;
+    for(const art of [...f.children].slice(0,extra)){
+      const c=art.firstChild;mark(c);obs.unobserve(c);arch.push(c.item);art.remove();
+    }
+    arch=arch.filter(fresh);save("arch",arch);
+    f.scrollTop=10*h;
+  },150);
+});
+$("hist").onclick=()=>{
   const rows=$("rows");rows.textContent="";
-  for(const c of $("feed").querySelectorAll(".in")){
-    const read=c.classList.contains("seen"),b=el("button",c.querySelector("h2").textContent,read?"seen":"");
-    b.append(el("small",c.querySelector(".src").textContent+(read?" · olvasott":" · olvasatlan")));
-    b.onclick=()=>{
-      $("toc").close();
-      const t=[...$("feed").querySelectorAll(".in")].find(x=>x.dataset.k===c.dataset.k);
-      if(t)t.parentElement.scrollIntoView({block:"start"});
-    };
+  const list=arch.filter(fresh).sort((a,b)=>stamp(b.date)-stamp(a.date));
+  if(!list.length)rows.append(el("p","Még nincs korábbi cikk."));
+  for(const it of list){
+    const b=el("button",it.title,seen.has(key(it))?"seen":"");
+    b.append(el("small",it.src+(stamp(it.date)?" · "+new Date(stamp(it.date)).toLocaleString("hu-HU",{dateStyle:"medium",timeStyle:"short"}):"")));
+    b.onclick=()=>{$("toc").close();read(it)};
     rows.append(b);
   }
   $("toc").showModal();
 };
 $("tocx").onclick=()=>$("toc").close();
-$("set").onclick=()=>{drawList();$("dlg").showModal()};
-$("add").onclick=()=>{
-  const n=$("nn").value.trim(),u=$("nu").value.trim();
-  if(!n||!/^https?:\/\//i.test(u))return;
-  sources.push({n,u:[u],on:true});$("nn").value=$("nu").value="";drawList();
+// Téma: alapból a telefon beállítását követi.
+const sys=matchMedia("(prefers-color-scheme: dark)");
+function theme(){
+  const d=load("theme",sys.matches?"dark":"light")==="dark";
+  document.documentElement.dataset.theme=d?"dark":"light";$("dark").checked=d;
+}
+$("dark").onchange=()=>{
+  const v=$("dark").checked?"dark":"light";
+  if($("dark").checked===sys.matches){try{localStorage.removeItem("theme")}catch{}}else save("theme",v);
+  document.documentElement.dataset.theme=v;
+};
+sys.addEventListener("change",theme);
+function redraw(){old=new Set(seen);save("seen",[...seen].slice(-2000));$("feed").scrollTop=0;render(pool);
+  $("st").textContent=feedItems(pool).filter(i=>!seen.has(key(i))).length+" olvasatlan"}
+$("allr").onclick=()=>{[...pool,...arch].forEach(i=>seen.add(key(i)));redraw()};
+$("alln").onclick=()=>{seen.clear();arch=[];save("arch",arch);redraw()};
+let before;
+$("set").onclick=()=>{
+  before=JSON.stringify(sources);$("list").textContent="";
+  sources.forEach(s=>{
+    const l=el("label"),c=el("input");c.type="checkbox";c.checked=s.on;c.onchange=()=>s.on=c.checked;
+    l.append(c,s.n);$("list").append(l);
+  });
+  $("dlg").showModal();
 };
 $("ok").onclick=()=>$("dlg").close();
-$("dlg").onclose=()=>{save("src",sources);refresh()};
+$("dlg").onclose=()=>{if(JSON.stringify(sources)!==before){save("src",sources);$("feed").scrollTop=0;refresh()}};
 $("ref").onclick=()=>{$("feed").scrollTop=0;refresh()};
+$("ver").textContent="2026.12.26. 11:13";
+theme();
 history.scrollRestoration="manual";
 render(load("items",[]));
 refresh();
